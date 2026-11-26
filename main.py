@@ -22,5 +22,4 @@ while new_token < max_new_token:
 
 
 text = tokenizer.decode(input_ids[0])
-
 print(text)
