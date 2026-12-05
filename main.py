@@ -1,25 +1,27 @@
 import torch
-from model import ModelRunner
+from weights import load
+from model import QwenModel
+from sampling import argmax
 from tokenizer import Tokenizer
 
-model = ModelRunner("Qwen/Qwen2.5-0.5B")
-tokenizer = Tokenizer("Qwen/Qwen2.5-0.5B")
+model_name = "Qwen/Qwen2.5-0.5B"
+max_new_tokens = 200
+weights, config = load(model_name)
 
-max_new_token = 20
-prompt = "Hello, my name is Lucas"
+model = QwenModel(weights, config)
+tokenizer = Tokenizer(model_name)
+
+prompt = "Hello my name is"
 input_ids = tokenizer.encode(prompt)
-new_token = 0
 
-while new_token < max_new_token:
-    new_token += 1
-    batch_size = input_ids.shape[0]
+for _ in range(max_new_tokens):
     logits = model.forward(input_ids)
-    last_logits = logits[:,-1,:]
-    next_token_id = torch.argmax(last_logits, dim=-1).reshape(batch_size,1)
-    if next_token_id[0][-1] == tokenizer.eos_token_id:
+    last_logit = logits[:,-1,:]
+    index = argmax(last_logit[0])
+    if index == tokenizer.eos_token_id:
         break
-    input_ids = torch.cat([input_ids, next_token_id], dim=1)
+    next_token = torch.tensor([[index]])
+    input_ids = torch.cat([input_ids, next_token], dim=1)
 
-
-text = tokenizer.decode(input_ids[0])
-print(text)
+output = tokenizer.decode(input_ids[0])
+print(output)

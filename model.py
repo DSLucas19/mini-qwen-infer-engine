@@ -1,22 +1,26 @@
-from transformers import AutoModelForCausalLM
 import torch
+from embedding import Embedding
+from decoder import TransformerBlock
+from rmsnorm import RMSNorm
+from linear import Linear
 
-class ModelRunner:
-    def __init__(self, model_name, dtype = "auto", device="cpu"):
-        self.model = AutoModelForCausalLM.from_pretrained(
-            model_name,
-            dtype = dtype
+class QwenModel:
+    def __init__(self, weights, config):
+        self.embedding = Embedding(weights["model.embed_tokens.weight"])
+        self.final_norm = RMSNorm(
+            weights["model.norm.weight"],
+            config["rms_norm_eps"]
         )
+        self.lm_head = Linear(weights["model.embed_tokens.weight"])
+        self.layers = []
+        for i in range(config["num_hidden_layers"]):
+            block = TransformerBlock(weights, config, i)
+            self.layers.append(block)
+    def forward(self, input_ids: torch.Tensor):
+        x = self.embedding.forward(input_ids)
+        for block in self.layers:
+            x = block.forward(x)
+        x = self.final_norm.forward(x)
+        x = self.lm_head.forward(x)
+        return x
 
-        self.device = device
-        self.model.to(device)
-        self.model.eval()
-
-
-    def forward(self, input_ids):
-        with torch.no_grad():
-            input_ids = input_ids.to(self.device)
-            outputs = self.model(input_ids=input_ids)
-            logits = outputs.logits
-
-        return logits
