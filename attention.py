@@ -16,10 +16,16 @@ class Attention:
         self.head_dim = config["hidden_size"] // self.num_heads
         self.rope_theta = config["rope_theta"]
 
-    def _apply_rope(self, x):
+        self.past_k = None
+        self.past_v = None
+
+    def _apply_rope(self, x, offset=0):  # CHANGED
         T, D = x.shape[2], x.shape[3]
         inv_freq = 1.0 / (self.rope_theta ** (torch.arange(0, D, 2, device=x.device, dtype=torch.float32) / D))
-        t = torch.arange(T, device=x.device, dtype=torch.float32)
+
+        # CHANGED
+        t = torch.arange(offset, offset + T, device=x.device, dtype=torch.float32)
+
         freqs = torch.outer(t, inv_freq)
         emb = torch.cat((freqs, freqs), dim=-1)
         cos = emb.cos().to(x.dtype)[None, None, :, :]
@@ -28,6 +34,10 @@ class Attention:
         x2 = x[..., D // 2 :]
         rotated = torch.cat((-x2, x1), dim=-1)
         return x * cos + rotated * sin
+
+    def reset_cache(self):
+        self.past_k = None
+        self.past_v = None
 
     def forward(self, hidden_states):
         B, T, _ = hidden_states.shape
@@ -40,15 +50,30 @@ class Attention:
         k = k.reshape(B, T, self.num_kv_heads, self.head_dim).transpose(1, 2)
         v = v.reshape(B, T, self.num_kv_heads, self.head_dim).transpose(1, 2)
 
-        q = self._apply_rope(q)
-        k = self._apply_rope(k)
+        offset = 0 if self.past_k is None else self.past_k.size(2)
+
+        q = self._apply_rope(q, offset)
+        k = self._apply_rope(k, offset)
+
+        if self.past_k is None:
+            self.past_k = k
+            self.past_v = v
+        else:
+            self.past_k = torch.cat([self.past_k, k], dim=2)
+            self.past_v = torch.cat([self.past_v, v], dim=2)
+
+        k = self.past_k
+        v = self.past_v
 
         k = k.repeat_interleave(self.num_heads // self.num_kv_heads, dim=1)
         v = v.repeat_interleave(self.num_heads // self.num_kv_heads, dim=1)
 
         scores = (q @ k.transpose(-2, -1)) / (self.head_dim ** 0.5)
+        
+        q_pos = torch.arange(offset, offset + T, device=scores.device)
+        k_pos = torch.arange(k.size(2), device=scores.device)
+        mask = q_pos[:, None] >= k_pos[None, :]
 
-        mask = torch.ones(T, T, dtype=torch.bool, device=scores.device).tril()
         scores = scores.masked_fill(~mask, float("-inf"))
         attn = torch.softmax(scores, dim=-1)
         out = attn @ v

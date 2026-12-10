@@ -23,4 +23,8 @@ class QwenModel:
         x = self.final_norm.forward(x)
         x = self.lm_head.forward(x)
         return x
+    
+    def reset_cache(self):
+        for block in self.layers:
+            block.attention.reset_cache()
 
